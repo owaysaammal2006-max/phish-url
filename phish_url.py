@@ -6,20 +6,7 @@ from reseau import analyser_reseau
 from blacklist import verifier_listes
 
 init(autoreset=True)
-
-
-def main():
-    parser = argparse.ArgumentParser(
-        description="Détecteur d'URLs de phishing — Club GCDSTE"
-    )
-    parser.add_argument(
-        "--url", required=True, help="URL à analyser (ex: https://cih.ma)"
-    )
-    # TODO (Squad 1) : ajouter l'option --file et l'export du rapport
-
-    args = parser.parse_args()
-    url = args.url.strip()
-
+def analyser_une_url(url):
     domain, score_lex, raisons_lex = analyser_lexique(url)
     score_net, raisons_net = analyser_reseau(url, domain)
     score_intel, raisons_intel = verifier_listes(domain)
@@ -40,12 +27,39 @@ def main():
     print(f"Verdict    : {verdict}\n")
 
     if raisons:
-        print("Détails des alertes :")
+        print("Details des alertes: ")
         for r in raisons:
-            print(f"  - {r}")
+            print(f" -{r}")
     else:
         print("Aucune alerte détectée pour le moment.")
 
+def main():
+    parser = argparse.ArgumentParser(
+        description="Détecteur d'URLs de phishing — Club GCDSTE"
+    )
+    group = parser.add_mutually_exclusive_group(required=True)
+    group.add_argument(
+        "--url", help="URL a analyser (ex: https://cih.ma)"
+    )
+    group.add_argument(
+        "--file", help="Fichier contenant une liste dURL a analyser"
+    )
+    # TODO (Squad 1) : ajouter l'option --file et l'export du rapport
+    args = parser.parse_args()
+    if args.file:
+        try:
+            with open(args.file, "r", encoding="utf-8") as f:
+                for ligne in f:
+                    url = ligne.strip()
+                    if not url:
+                        continue
+                    analyser_une_url(url)
+        except FileNotFoundError:
+            print(f"{Fore.RED}Erreur : le fichier '{args.file}' est introuvable.{Style.RESET_ALL}")    
+        return
 
+    url = args.url.strip()
+    analyser_une_url(url) 
+       
 if __name__ == "__main__":
     main()
