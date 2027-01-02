@@ -1,4 +1,7 @@
 import argparse
+import csv
+from pathlib import Path
+
 from colorama import Fore, Style, init
 
 from lexique import analyser_lexique
@@ -8,81 +11,102 @@ from blacklist import verifier_listes
 init(autoreset=True)
 
 
-def analyser_une_url(url):
+def analyser(url):
     domain, score_lex, raisons_lex = analyser_lexique(url)
     score_net, raisons_net = analyser_reseau(url, domain)
     score_intel, raisons_intel = verifier_listes(domain)
 
     score = score_lex + score_net + score_intel
-    raisons = raisons_lex + raisons_net + raisons_intel
 
-    print(f"\nAnalyse de : {Fore.CYAN}{url}{Style.RESET_ALL}")
-    print(f"Domaine    : {domain}")
-
-    # TODO (Membre 2) : passer sur /10 avec min(score, 10) et seuils 0-2 / 3-5 / 6-10
     if score <= 1:
-        label = "PROBABLEMENT SÛR"
-        couleur = Fore.GREEN
+        verdict, couleur = "PROBABLEMENT SÛR", Fore.GREEN
     elif score <= 3:
-        label = "SUSPECT"
-        couleur = Fore.YELLOW
+        verdict, couleur = "SUSPECT", Fore.YELLOW
     else:
-        label = "TRÈS SUSPECT / PHISHING PROBABLE"
-        couleur = Fore.RED
-
-    verdict = f"{couleur}{label} (Score : {score}){Style.RESET_ALL}"
-    print(f"Verdict    : {verdict}\n")
-
-    if raisons:
-        print("Détails des alertes :")
-        for r in raisons:
-            print(f"  - {r}")
-    else:
-        print("Aucune alerte détectée pour le moment.")
+        verdict, couleur = "TRÈS SUSPECT / PHISHING PROBABLE", Fore.RED
 
     return {
         "url": url,
         "domain": domain,
-        "score": score,
-        "verdict": label,
-        "raisons": raisons,
+        "score": min(score, 10),
+        "verdict": verdict,
+        "couleur": couleur,
+        "raisons": raisons_lex + raisons_net + raisons_intel,
     }
+
+
+def afficher(r):
+    print(f"\nAnalyse de : {Fore.CYAN}{r['url']}{Style.RESET_ALL}")
+    print(f"Domaine    : {r['domain']}")
+    print(f"Verdict    : {r['couleur']}{r['verdict']} (Score : {r['score']}/10)\n")
+
+    if r["raisons"]:
+        print("Détails des alertes :")
+        for raison in r["raisons"]:
+            print(f"  - {raison}")
+    else:
+        print("Aucune alerte détectée pour le moment.")
+
+
+def exporter(resultats, chemin):
+    if chemin.suffix.lower() == ".csv":
+        with chemin.open("w", newline="", encoding="utf-8-sig") as f:
+            writer = csv.writer(f)
+            writer.writerow(["URL", "Domaine", "Score /10", "Verdict", "Raisons"])
+            for r in resultats:
+                writer.writerow([r["url"], r["domain"], r["score"],
+                                 r["verdict"], " | ".join(r["raisons"])])
+    else:
+        with chemin.open("w", encoding="utf-8") as f:
+            for r in resultats:
+                f.write(f"URL     : {r['url']}\n")
+                f.write(f"Domaine : {r['domain']}\n")
+                f.write(f"Score   : {r['score']}/10\n")
+                f.write(f"Verdict : {r['verdict']}\n")
+                f.write(f"Raisons : {' | '.join(r['raisons']) or 'Aucune'}\n\n")
 
 
 def main():
     parser = argparse.ArgumentParser(
         description="Détecteur d'URLs de phishing — Club GCDSTE"
     )
-    group = parser.add_mutually_exclusive_group(required=True)
-    group.add_argument(
-        "--url", help="URL à analyser (ex: https://cih.ma)"
-    )
-    group.add_argument(
-        "--file", help="Fichier contenant une liste d'URLs à analyser"
-    )
-    # TODO (Ismail) : ajouter l'option --output pour exporter en .txt ou .csv
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--url", help="URL à analyser (ex: https://cih.ma)")
+    source.add_argument("--file", help="Fichier texte : une URL par ligne")
+    parser.add_argument("--output", help="Export des résultats (.txt ou .csv)")
+
     args = parser.parse_args()
 
-    if args.file:
-        resultats = []
-        # TODO (Membre 1) : compléter la robustesse (fichier vide, lignes '#' et URLs invalides)
-        try:
-            with open(args.file, "r", encoding="utf-8") as f:
-                for ligne in f:
-                    url = ligne.strip()
-                    if not url:
-                        continue
-                    res = analyser_une_url(url)
-                    resultats.append(res)
-        except FileNotFoundError:
-            print(f"{Fore.RED}Erreur : le fichier '{args.file}' est introuvable.{Style.RESET_ALL}")
-            return
-        # TODO (Membre 2) : afficher le récapitulatif (Sûr / Suspect / Phishing) depuis `resultats`
-        # TODO (Ismail) : exporter `resultats` si args.output est fourni
+    if args.output:
+        if not args.file:
+            parser.error("--output s'utilise avec --file")
+        if Path(args.output).suffix.lower() not in (".txt", ".csv"):
+            parser.error("--output doit se terminer par .txt ou .csv")
+
+    if args.url:
+        afficher(analyser(args.url.strip()))
         return
 
-    url = args.url.strip()
-    analyser_une_url(url)
+    try:
+        lignes = Path(args.file).read_text(encoding="utf-8-sig").splitlines()
+    except OSError as e:
+        parser.error(f"impossible de lire le fichier : {e}")
+
+    resultats = []
+    for url in (ligne.strip() for ligne in lignes):
+        if not url:
+            continue
+        try:
+            r = analyser(url)
+        except Exception as e:
+            print(f"{Fore.RED}Erreur pour {url} : {e}")
+            continue
+        afficher(r)
+        resultats.append(r)
+
+    if args.output:
+        exporter(resultats, Path(args.output))
+        print(f"\n{len(resultats)} résultat(s) exporté(s) dans {args.output}")
 
 
 if __name__ == "__main__":
